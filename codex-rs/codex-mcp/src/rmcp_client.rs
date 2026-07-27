@@ -56,6 +56,8 @@ use codex_rmcp_client::RmcpClient;
 use codex_rmcp_client::StdioServerLauncher;
 use codex_rmcp_client::ToolWithConnectorId;
 use codex_rmcp_client::is_authentication_required_error;
+use codex_rmcp_client::is_insufficient_oauth_scope_error;
+use codex_rmcp_client::required_oauth_scope;
 use futures::future::BoxFuture;
 use futures::future::FutureExt;
 use futures::future::Shared;
@@ -549,6 +551,8 @@ pub(crate) enum StartupOutcomeError {
     Failed {
         error: String,
         is_authentication_required: bool,
+        is_insufficient_oauth_scope: bool,
+        required_oauth_scope: Option<String>,
     },
 }
 
@@ -562,14 +566,38 @@ impl StartupOutcomeError {
             } => *is_authentication_required,
         }
     }
+
+    pub(crate) fn required_oauth_scope(&self) -> Option<&str> {
+        match self {
+            Self::Cancelled => None,
+            Self::Failed {
+                required_oauth_scope,
+                ..
+            } => required_oauth_scope.as_deref(),
+        }
+    }
+
+    pub(crate) fn is_insufficient_oauth_scope(&self) -> bool {
+        match self {
+            Self::Cancelled => false,
+            Self::Failed {
+                is_insufficient_oauth_scope,
+                ..
+            } => *is_insufficient_oauth_scope,
+        }
+    }
 }
 
 impl From<anyhow::Error> for StartupOutcomeError {
     fn from(error: anyhow::Error) -> Self {
         let is_authentication_required = is_authentication_required_error(&error);
+        let is_insufficient_oauth_scope = is_insufficient_oauth_scope_error(&error);
+        let required_oauth_scope = required_oauth_scope(&error);
         Self::Failed {
             error: error.to_string(),
             is_authentication_required,
+            is_insufficient_oauth_scope,
+            required_oauth_scope,
         }
     }
 }

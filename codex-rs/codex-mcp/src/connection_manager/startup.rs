@@ -56,6 +56,11 @@ pub(super) fn mcp_startup_failure_reason(
     if !error.is_authentication_required() {
         return None;
     }
+
+    if error.is_insufficient_oauth_scope() && matches!(auth_state, Some(McpAuthState::OAuth)) {
+        return Some(McpStartupFailureReason::ReauthenticationRequired);
+    }
+
     match auth_state {
         Some(McpAuthState::LoggedOut(McpLoginRequirement::Reauthentication)) => {
             Some(McpStartupFailureReason::ReauthenticationRequired)
@@ -75,7 +80,50 @@ pub(super) fn mcp_init_error_display(
     config: Option<&McpServerConfig>,
     error: &StartupOutcomeError,
 ) -> String {
-    if let Some(McpServerTransportConfig::StreamableHttp {
+    if error.is_insufficient_oauth_scope() {
+        let uses_configured_authorization = config.is_some_and(|config| {
+            let McpServerTransportConfig::StreamableHttp {
+                bearer_token_env_var,
+                http_headers,
+                env_http_headers,
+                ..
+            } = &config.transport
+            else {
+                return false;
+            };
+            bearer_token_env_var.is_some()
+                || http_headers.as_ref().is_some_and(|headers| {
+                    headers
+                        .keys()
+                        .any(|header| header.eq_ignore_ascii_case("authorization"))
+                })
+                || env_http_headers.as_ref().is_some_and(|headers| {
+                    headers
+                        .keys()
+                        .any(|header| header.eq_ignore_ascii_case("authorization"))
+                })
+        });
+        match (uses_configured_authorization, error.required_oauth_scope()) {
+            (true, Some(required_scope)) => format!(
+                "The {server_name} MCP server rejected the configured credentials because they lack the required OAuth scope `{required_scope}`. Update the bearer token configured for this server."
+            ),
+            (true, None) => format!(
+                "The {server_name} MCP server rejected the configured credentials because their OAuth scope is insufficient. Update the bearer token configured for this server."
+            ),
+            (false, Some(required_scope)) => {
+                let cli_scopes = required_scope
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!(
+                    "The {server_name} MCP server requires OAuth scope `{required_scope}`. Reauthenticate by running `codex mcp login {server_name} --scopes {cli_scopes}`."
+                )
+            }
+            (false, None) => format!(
+                "The {server_name} MCP server rejected the current OAuth credentials because their scope is insufficient. Reauthenticate by running `codex mcp login {server_name}`."
+            ),
+        }
+    } else if let Some(McpServerTransportConfig::StreamableHttp {
         url,
         bearer_token_env_var,
         http_headers,

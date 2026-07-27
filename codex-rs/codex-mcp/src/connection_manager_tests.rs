@@ -464,6 +464,8 @@ fn create_test_manager_with_failed_apps_startup(
     let client: ManagedClientFuture = futures::future::ready(Err(StartupOutcomeError::Failed {
         error: "startup failed".to_string(),
         is_authentication_required: false,
+        is_insufficient_oauth_scope: false,
+        required_oauth_scope: None,
     }))
     .boxed()
     .shared();
@@ -1855,6 +1857,8 @@ async fn list_all_tools_uses_shared_codex_apps_cache_when_client_startup_fails()
         StartupOutcomeError::Failed {
             error: "startup failed".to_string(),
             is_authentication_required: false,
+            is_insufficient_oauth_scope: false,
+            required_oauth_scope: None,
         },
     ))
     .boxed()
@@ -1994,6 +1998,8 @@ async fn later_tool_list_retries_after_failed_reconnect_and_keeps_cached_tools()
                 Err(StartupOutcomeError::Failed {
                     error: "recreated startup failed".to_string(),
                     is_authentication_required: false,
+                    is_insufficient_oauth_scope: false,
+                    required_oauth_scope: None,
                 })
             } else {
                 Ok(recovered_client)
@@ -2441,6 +2447,80 @@ fn mcp_init_error_display_prompts_for_login_when_auth_required() {
 }
 
 #[test]
+fn mcp_init_error_display_prompts_for_scope_reauthentication() {
+    let error = StartupOutcomeError::Failed {
+        error: "Insufficient scope".to_string(),
+        is_authentication_required: true,
+        is_insufficient_oauth_scope: true,
+        required_oauth_scope: Some("files:read files:write".to_string()),
+    };
+
+    let display = mcp_init_error_display("example", /*config*/ None, &error);
+
+    assert_eq!(
+        display,
+        "The example MCP server requires OAuth scope `files:read files:write`. Reauthenticate by running `codex mcp login example --scopes files:read,files:write`."
+    );
+}
+
+#[test]
+fn mcp_init_error_display_prompts_for_reauthentication_when_scope_is_unspecified() {
+    let error = StartupOutcomeError::Failed {
+        error: "Insufficient scope".to_string(),
+        is_authentication_required: true,
+        is_insufficient_oauth_scope: true,
+        required_oauth_scope: None,
+    };
+
+    let display = mcp_init_error_display("example", /*config*/ None, &error);
+
+    assert_eq!(
+        display,
+        "The example MCP server rejected the current OAuth credentials because their scope is insufficient. Reauthenticate by running `codex mcp login example`."
+    );
+}
+
+#[test]
+fn mcp_init_error_display_prompts_to_replace_insufficient_bearer_token() {
+    let config = McpServerConfig {
+        auth: Default::default(),
+        transport: McpServerTransportConfig::StreamableHttp {
+            url: "https://example.com".to_string(),
+            bearer_token_env_var: Some("TOKEN".to_string()),
+            http_headers: None,
+            env_http_headers: None,
+        },
+        environment_id: codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID.to_string(),
+        enabled: true,
+        required: false,
+        supports_parallel_tool_calls: false,
+        disabled_reason: None,
+        startup_timeout_sec: None,
+        tool_timeout_sec: None,
+        default_tools_approval_mode: None,
+        enabled_tools: None,
+        disabled_tools: None,
+        scopes: None,
+        oauth: None,
+        oauth_resource: None,
+        tools: HashMap::new(),
+    };
+    let error = StartupOutcomeError::Failed {
+        error: "Insufficient scope".to_string(),
+        is_authentication_required: true,
+        is_insufficient_oauth_scope: true,
+        required_oauth_scope: Some("files:read".to_string()),
+    };
+
+    let display = mcp_init_error_display("example", Some(&config), &error);
+
+    assert_eq!(
+        display,
+        "The example MCP server rejected the configured credentials because they lack the required OAuth scope `files:read`. Update the bearer token configured for this server."
+    );
+}
+
+#[test]
 fn mcp_startup_failure_reason_requires_existing_oauth_and_auth_failure() {
     for (auth_state, is_authentication_required, expected) in [
         (
@@ -2470,6 +2550,8 @@ fn mcp_startup_failure_reason_requires_existing_oauth_and_auth_failure() {
         let error = StartupOutcomeError::Failed {
             error: "startup failed".to_string(),
             is_authentication_required,
+            is_insufficient_oauth_scope: false,
+            required_oauth_scope: None,
         };
 
         assert_eq!(
@@ -2478,6 +2560,25 @@ fn mcp_startup_failure_reason_requires_existing_oauth_and_auth_failure() {
             "auth_state={auth_state:?}, is_authentication_required={is_authentication_required}"
         );
     }
+}
+
+#[test]
+fn mcp_startup_failure_reason_treats_missing_oauth_scope_as_reauthentication() {
+    let error = StartupOutcomeError::Failed {
+        error: "Insufficient scope".to_string(),
+        is_authentication_required: true,
+        is_insufficient_oauth_scope: true,
+        required_oauth_scope: Some("files:read".to_string()),
+    };
+
+    assert_eq!(
+        mcp_startup_failure_reason(Some(McpAuthState::OAuth), &error),
+        Some(McpStartupFailureReason::ReauthenticationRequired)
+    );
+    assert_eq!(
+        mcp_startup_failure_reason(Some(McpAuthState::BearerToken), &error),
+        None
+    );
 }
 
 #[test]

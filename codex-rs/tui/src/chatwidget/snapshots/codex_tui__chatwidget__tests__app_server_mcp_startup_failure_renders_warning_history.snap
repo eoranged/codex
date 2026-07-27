@@ -4,8 +4,8 @@ expression: normalize_snapshot_paths(term.backend().vt100().screen().contents())
 ---
 
 
-
-⚠ MCP client for `alpha` failed to start: handshake failed
+⚠ The alpha MCP server requires OAuth scope `files:read`. Reauthenticate by
+  running `codex mcp login alpha --scopes files:read`.
 ⚠ MCP startup incomplete (failed: alpha)
 
 
