@@ -277,6 +277,11 @@ pub struct ConfigToml {
     /// to 127.0.0.1 (using `mcp_oauth_callback_port` when provided).
     pub mcp_oauth_callback_url: Option<String>,
 
+    /// Whether to serialize MCP OAuth login flows.
+    /// Defaults to false. When true, Codex omits the server-specific callback URL path and
+    /// prevents concurrent OAuth login flows from sharing the callback URL.
+    pub mcp_serial_oauth: Option<bool>,
+
     /// User-defined provider entries that extend the built-in list. Built-in
     /// IDs cannot be overridden.
     #[serde(default, deserialize_with = "deserialize_model_providers")]

@@ -222,6 +222,7 @@ async fn perform_oauth_login_retry_without_scopes(
     oauth_resource: Option<&str>,
     callback_port: Option<u16>,
     callback_url: Option<&str>,
+    serial_oauth: bool,
 ) -> Result<()> {
     match perform_oauth_login(
         name,
@@ -235,6 +236,7 @@ async fn perform_oauth_login_retry_without_scopes(
         oauth_resource,
         callback_port,
         callback_url,
+        serial_oauth,
     )
     .await
     {
@@ -253,6 +255,7 @@ async fn perform_oauth_login_retry_without_scopes(
                 oauth_resource,
                 callback_port,
                 callback_url,
+                serial_oauth,
             )
             .await
         }
@@ -399,6 +402,7 @@ async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Re
                 oauth_resource.as_deref(),
                 config.mcp_oauth_callback_port,
                 config.mcp_oauth_callback_url.as_deref(),
+                config.mcp_serial_oauth,
             )
             .await?;
             println!("Successfully logged in.");
@@ -494,6 +498,7 @@ async fn run_login(config_overrides: &CliConfigOverrides, login_args: LoginArgs)
         server.oauth_resource.as_deref(),
         config.mcp_oauth_callback_port,
         config.mcp_oauth_callback_url.as_deref(),
+        config.mcp_serial_oauth,
     )
     .await?;
     println!("Successfully logged in to MCP server '{name}'.");

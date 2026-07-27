@@ -197,6 +197,7 @@ impl McpRequestProcessor {
             timeout_secs,
             mcp_config.mcp_oauth_callback_port,
             mcp_config.mcp_oauth_callback_url.as_deref(),
+            mcp_config.mcp_serial_oauth,
             http_client,
         )
         .await

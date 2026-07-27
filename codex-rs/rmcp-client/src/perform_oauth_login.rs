@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::string::String;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use anyhow::Context;
@@ -23,6 +24,8 @@ use sha2::Digest;
 use sha2::Sha256;
 use tiny_http::Response;
 use tiny_http::Server;
+use tokio::sync::Mutex;
+use tokio::sync::OwnedMutexGuard;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 use urlencoding::decode;
@@ -95,6 +98,7 @@ pub async fn perform_oauth_login(
     oauth_resource: Option<&str>,
     callback_port: Option<u16>,
     callback_url: Option<&str>,
+    serial_oauth: bool,
 ) -> Result<()> {
     perform_oauth_login_with_browser_output(
         server_name,
@@ -108,6 +112,7 @@ pub async fn perform_oauth_login(
         oauth_resource,
         callback_port,
         callback_url,
+        serial_oauth,
         /*emit_browser_url*/ true,
     )
     .await
@@ -126,6 +131,7 @@ pub async fn perform_oauth_login_silent(
     oauth_resource: Option<&str>,
     callback_port: Option<u16>,
     callback_url: Option<&str>,
+    serial_oauth: bool,
 ) -> Result<()> {
     perform_oauth_login_with_browser_output(
         server_name,
@@ -139,6 +145,7 @@ pub async fn perform_oauth_login_silent(
         oauth_resource,
         callback_port,
         callback_url,
+        serial_oauth,
         /*emit_browser_url*/ false,
     )
     .await
@@ -157,6 +164,7 @@ async fn perform_oauth_login_with_browser_output(
     oauth_resource: Option<&str>,
     callback_port: Option<u16>,
     callback_url: Option<&str>,
+    serial_oauth: bool,
     emit_browser_url: bool,
 ) -> Result<()> {
     let http_context = OAuthHttpContext {
@@ -178,6 +186,7 @@ async fn perform_oauth_login_with_browser_output(
         /*launch_browser*/ true,
         callback_port,
         callback_url,
+        serial_oauth,
         /*timeout_secs*/ None,
     )
     .await?
@@ -199,6 +208,7 @@ pub async fn perform_oauth_login_return_url(
     timeout_secs: Option<i64>,
     callback_port: Option<u16>,
     callback_url: Option<&str>,
+    serial_oauth: bool,
 ) -> Result<OauthLoginHandle> {
     perform_oauth_login_return_url_with_http_client(
         server_name,
@@ -213,6 +223,7 @@ pub async fn perform_oauth_login_return_url(
         timeout_secs,
         callback_port,
         callback_url,
+        serial_oauth,
         Arc::new(RouteAwareHttpClient::new(HttpClientFactory::new(
             OutboundProxyPolicy::ReqwestDefault,
         ))),
@@ -234,6 +245,7 @@ pub async fn perform_oauth_login_return_url_with_http_client(
     timeout_secs: Option<i64>,
     callback_port: Option<u16>,
     callback_url: Option<&str>,
+    serial_oauth: bool,
     http_client: Arc<dyn HttpClient>,
 ) -> Result<OauthLoginHandle> {
     let http_context = OAuthHttpContext {
@@ -253,6 +265,7 @@ pub async fn perform_oauth_login_return_url_with_http_client(
         /*launch_browser*/ false,
         callback_port,
         callback_url,
+        serial_oauth,
         timeout_secs,
     )
     .await?;
@@ -407,7 +420,11 @@ struct OauthLoginFlow {
     keyring_backend_kind: AuthKeyringBackendKind,
     launch_browser: bool,
     timeout: Duration,
+    // Retained for the lifetime of a serial OAuth login flow.
+    _serial_oauth_lock: Option<OwnedMutexGuard<()>>,
 }
+
+static MCP_SERIAL_OAUTH_LOCK: LazyLock<Arc<Mutex<()>>> = LazyLock::new(|| Arc::new(Mutex::new(())));
 
 fn resolve_callback_port(callback_port: Option<u16>) -> Result<Option<u16>> {
     if let Some(config_port) = callback_port {
@@ -473,6 +490,19 @@ fn append_callback_id_to_redirect_uri(redirect_uri: &str, callback_id: &str) -> 
     Ok(parsed.to_string())
 }
 
+fn redirect_uri_for_oauth_mode(
+    redirect_uri: String,
+    server_url: &str,
+    serial_oauth: bool,
+) -> Result<String> {
+    if serial_oauth {
+        return Ok(redirect_uri);
+    }
+
+    let callback_id = callback_id_from_server_url(server_url)?;
+    append_callback_id_to_redirect_uri(&redirect_uri, &callback_id)
+}
+
 fn callback_path_from_redirect_uri(redirect_uri: &str) -> Result<String> {
     let parsed = Url::parse(redirect_uri)
         .with_context(|| format!("invalid redirect URI `{redirect_uri}`"))?;
@@ -508,9 +538,17 @@ impl OauthLoginFlow {
         launch_browser: bool,
         callback_port: Option<u16>,
         callback_url: Option<&str>,
+        serial_oauth: bool,
         timeout_secs: Option<i64>,
     ) -> Result<Self> {
         const DEFAULT_OAUTH_TIMEOUT_SECS: i64 = 300;
+
+        // Serial mode uses one shared callback path, so retain the lock until the flow completes.
+        let serial_oauth_lock = if serial_oauth {
+            Some(Arc::clone(&MCP_SERIAL_OAUTH_LOCK).lock_owned().await)
+        } else {
+            None
+        };
 
         let bind_host = callback_bind_host(callback_url);
         let callback_port = resolve_callback_port(callback_port)?;
@@ -524,9 +562,11 @@ impl OauthLoginFlow {
             server: Arc::clone(&server),
         };
 
-        let redirect_uri = resolve_redirect_uri(&server, callback_url)?;
-        let callback_id = callback_id_from_server_url(server_url)?;
-        let redirect_uri = append_callback_id_to_redirect_uri(&redirect_uri, &callback_id)?;
+        let redirect_uri = redirect_uri_for_oauth_mode(
+            resolve_redirect_uri(&server, callback_url)?,
+            server_url,
+            serial_oauth,
+        )?;
         let callback_path = callback_path_from_redirect_uri(&redirect_uri)?;
 
         let (tx, rx) = oneshot::channel();
@@ -568,6 +608,7 @@ impl OauthLoginFlow {
             keyring_backend_kind,
             launch_browser,
             timeout,
+            _serial_oauth_lock: serial_oauth_lock,
         })
     }
 
@@ -737,6 +778,7 @@ mod tests {
     use super::callback_id_from_server_url;
     use super::callback_path_from_redirect_uri;
     use super::parse_oauth_callback;
+    use super::redirect_uri_for_oauth_mode;
     use super::start_authorization;
 
     async fn spawn_oauth_metadata_server() -> String {
@@ -907,6 +949,21 @@ mod tests {
         assert_eq!(
             redirect_uri,
             "https://callbacks.example.com/oauth/callback/abc123?provider=github"
+        );
+    }
+
+    #[test]
+    fn serial_oauth_omits_callback_id_from_redirect_uri() {
+        let redirect_uri = redirect_uri_for_oauth_mode(
+            "https://callbacks.example.com/oauth/callback?provider=github".to_string(),
+            "https://mcp.example.com/mcp",
+            /*serial_oauth*/ true,
+        )
+        .expect("redirect URI should parse");
+
+        assert_eq!(
+            redirect_uri,
+            "https://callbacks.example.com/oauth/callback?provider=github"
         );
     }
 

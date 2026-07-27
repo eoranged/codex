@@ -9772,6 +9772,14 @@ fn config_toml_deserializes_mcp_oauth_callback_url() {
     );
 }
 
+#[test]
+fn config_toml_deserializes_mcp_serial_oauth() {
+    let toml = r#"mcp_serial_oauth = true"#;
+    let cfg: ConfigToml =
+        toml::from_str(toml).expect("TOML deserialization should succeed for serial OAuth setting");
+    assert_eq!(cfg.mcp_serial_oauth, Some(true));
+}
+
 #[tokio::test]
 async fn config_loads_mcp_oauth_callback_port_from_toml() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
@@ -9890,6 +9898,44 @@ mcp_oauth_callback_url = "https://example.com/callback"
         config.mcp_oauth_callback_url.as_deref(),
         Some("https://example.com/callback")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn config_enables_serial_mcp_oauth_from_toml() -> std::io::Result<()> {
+    let codex_home = TempDir::new()?;
+    let toml = r#"
+model = "gpt-5.4"
+mcp_serial_oauth = true
+"#;
+    let cfg: ConfigToml =
+        toml::from_str(toml).expect("TOML deserialization should succeed for serial OAuth setting");
+
+    let config = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+
+    assert!(config.mcp_serial_oauth);
+    Ok(())
+}
+
+#[tokio::test]
+async fn config_disables_serial_mcp_oauth_by_default() -> std::io::Result<()> {
+    let codex_home = TempDir::new()?;
+    let cfg: ConfigToml = toml::from_str("model = \"gpt-5.4\"")
+        .expect("TOML deserialization should succeed without serial OAuth setting");
+
+    let config = Config::load_from_base_config_with_overrides(
+        cfg,
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+
+    assert!(!config.mcp_serial_oauth);
     Ok(())
 }
 

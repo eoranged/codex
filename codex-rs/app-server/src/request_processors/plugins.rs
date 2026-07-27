@@ -1869,6 +1869,7 @@ impl PluginRequestProcessor {
             let keyring_backend_kind = config.auth_keyring_backend_kind();
             let callback_port = config.mcp_oauth_callback_port;
             let callback_url = config.mcp_oauth_callback_url.clone();
+            let serial_oauth = config.mcp_serial_oauth;
             let outgoing = Arc::clone(&self.outgoing);
             let notification_name = name.clone();
             let thread_manager = Arc::clone(&self.thread_manager);
@@ -1887,6 +1888,7 @@ impl PluginRequestProcessor {
                     server.oauth_resource.as_deref(),
                     callback_port,
                     callback_url.as_deref(),
+                    serial_oauth,
                 )
                 .await;
 
@@ -1904,6 +1906,7 @@ impl PluginRequestProcessor {
                             server.oauth_resource.as_deref(),
                             callback_port,
                             callback_url.as_deref(),
+                            serial_oauth,
                         )
                         .await
                     }

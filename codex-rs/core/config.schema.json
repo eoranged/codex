@@ -5447,6 +5447,10 @@
       "default": null,
       "description": "Preferred backend for storing MCP OAuth credentials. keyring: Use an OS-specific keyring service. https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/oauth.rs#L2 file: Use a file in the Codex home directory. auto (default): Use the OS-specific keyring service if available, otherwise use a file."
     },
+    "mcp_serial_oauth": {
+      "description": "Whether to serialize MCP OAuth login flows. Defaults to false. When true, Codex omits the server-specific callback URL path and prevents concurrent OAuth login flows from sharing the callback URL.",
+      "type": "boolean"
+    },
     "mcp_servers": {
       "additionalProperties": {
         "$ref": "#/definitions/RawMcpServerConfig"
